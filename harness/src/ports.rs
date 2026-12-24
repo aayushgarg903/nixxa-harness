@@ -48,7 +48,7 @@ pub(crate) enum UiEvent {
     /// The brain for the account the user switched to, ready for the session; or why not.
     Switched(Result<nixxa_controller::Switch, String>),
     /// The stored sessions for the session list (newest first), or why not.
-    SessionsListed(Result<Vec<nixxa_contracts::SessionInfo>, String>),
+    SessionsListed(Result<Vec<nixxa_contracts::SessionInfo>, String>, Vec<nixxa_contracts::SessionId>),
     /// Transcript matches for the session list's query, or why not.
     SessionsFound { query: String, result: Result<Vec<nixxa_contracts::SearchHit>, String> },
     /// A stored session for the replay, or why it can't be read.

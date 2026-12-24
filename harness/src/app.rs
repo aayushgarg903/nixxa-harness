@@ -1865,6 +1865,11 @@ impl App {
                 self.notice = Some("That session is the one open.".into());
                 Vec::new()
             }
+            ListKey::Busy => {
+                self.sessions = None;
+                self.notice = Some(crate::session_lock::BUSY.into());
+                Vec::new()
+            }
             ListKey::Search(query) => vec![Effect::SearchSessions(query)],
             ListKey::Resume(id) => {
                 self.sessions = None;

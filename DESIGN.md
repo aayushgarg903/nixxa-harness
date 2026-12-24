@@ -239,6 +239,9 @@ Ask prompts for every action; in Auto, reading a file that usually holds secrets
 - `nixxa --continue` does the same at start-up for the latest session in this directory that
   has a message, after the start-up question; with none, a new session starts and the
   conversation says so. Sessions nothing was said in aren't listed (except the open one).
+- `ctrl-s` marks a busy session **(open in another Nixxa)**. Enter checks the lock again before
+  switching. On contention you stay in the current session. Replay and export remain available.
+  If the latest session is busy, `--continue` says why and starts a new one (D-205).
 - Text from the history (messages, snippets, paths) goes through `safe::line` like all
   untrusted text.
 
@@ -573,6 +576,7 @@ run failures. A budget stop still leaves a verified audit and patch for review.
 | D-202 | **A worker's answer is capped at 6,000 characters in the lead's conversation.** `capped` cuts at the last line break of the kept part when there is one, closes an open code fence, and ends with a note that the whole answer is in the worker's session - whose id the observation carries. The failure message is capped too (a provider's error body can be long), and an empty or blank answer is `Outcome::Failed`, never an empty `Outcome::Text`. Workers are told the cap in their instructions, so they answer briefly. | A real swarm run had three of four workers answer at their 16k output limit in one step: ~50k tokens went into the lead at once and the session's budget was gone. Six thousand characters is about two thousand tokens per worker: enough for a report, four of them still small. | 17 |
 | D-203 | **A worker's answer gets more room than a provider's default.** Its request sets `Limits.max_output_tokens` to half its context window, at most 65,536; the lead's request keeps the provider's default. | A worker writes its whole report in one turn, and a 16k default cut real design work mid-sentence - the turn then ended as `stopped: output limit` and came back as "the worker answered nothing". Half the window is the most the brain leaves for an answer anyway, and the cap keeps the reserve sane on a 4M-token model. | 17 |
 | D-204 | **Readable reasoning is asked for, found wherever it comes, and its absence is said.** Claude models that think unasked (Fable, Mythos, Opus, Sonnet and Haiku 5.x, on every route) are sent `thinking: {type: "adaptive", display: "summarized"}`; older ones are sent nothing, since it would turn thinking on or be refused. OpenAI-compatible reasoning is read from `reasoning`, `reasoning_content`, or the text and summaries in `reasoning_details`. The thinking line comes back when a model reasons again after some answer text, blank text doesn't hide it, separate thoughts are separate paragraphs, and expanded it stays on the first row when the reasoning is longer than the screen. With nothing readable it says so. CI's events leave reasoning deltas out, as they do text deltas. | D-198's line expanded to nothing on the default Claude model, whose `display` defaults to `omitted`, and on models whose reasoning comes only encrypted (seen live on OpenCode Go), with no way to tell that from a bug. A delta is too small a piece to scrub for secrets. | 17 |
+| D-205 | **A stored session has one writer.** The harness takes a nonblocking lock on `locks/<session id>.lock` beside the database before returning a new session or resuming one. The controller's store holds handles until shutdown, including workers until their lead ends. A switch takes the target lock first. Probing the picker never unlinks a file. In-memory sessions skip locks. | Two processes appending to one transcript interleave messages. The same primitives as the service lock (Unix `flock`, Windows exclusive sharing) release on crash, need no heartbeat and work on Rust 1.85. Network filesystems such as NFS may not share locks across machines. | 17 |
 
 New decisions get the next ID. A reversed decision is struck through, not deleted.
 
@@ -587,8 +591,7 @@ New decisions get the next ID. A reversed decision is struck through, not delete
   (one entry per provider) or use a more compact format? And the registry lock is per process:
   two Nixxa instances adding accounts at once can lose an update. Re-read and retry, or an
   advisory lock?~~ Resolved by D-088: both (one compact entry per provider), and an OS lock.
-- Two Nixxa instances can resume the same session at once (both then append to it, interleaved).
-  Warn when a session is open elsewhere (a lock row with a heartbeat), or refuse?
+- ~~Allow two instances to resume one session?~~ Resolved by D-205. Refuse concurrent writers.
 - History retention: delete a session from the list, or expire old ones? Today the only way is
   deleting the whole file (README).
 - User-added external tools (Stage 12): MCP servers and skills are planned (D-060). Also a native

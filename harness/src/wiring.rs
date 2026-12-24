@@ -1260,7 +1260,7 @@ pub(crate) mod tests {
                 | UiEvent::SignInStarted(_)
                 | UiEvent::SignedIn(_)
                 | UiEvent::AnthropicSignedIn(_)
-                | UiEvent::SessionsListed(_)
+                | UiEvent::SessionsListed(..)
                 | UiEvent::Replayed(_)
                 | UiEvent::Exported(_)
                 | UiEvent::UndoDiff { .. }

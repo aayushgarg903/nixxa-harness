@@ -109,11 +109,13 @@ fragments and the sandbox's unified diff. The editor watches the real files on d
   the workspace, the account and the first user message (first line, through `safe::line`); the
   open session is marked. Typing filters by those fields and searches transcripts with
   `Store::search`, whose snippets show under the matching rows. `enter` resumes, `esc` closes.
-  Resuming ends the running session first (it is saved as it goes) and runs the resumed one in
-  the place chosen at this launch (D-059).
+  Sessions held by another tab or process show `(open in another Nixxa)`. Replay and export still
+  work. Enter takes the target lock before ending the running session, so even if the list is
+  stale a busy target leaves the current conversation intact (D-059, D-205).
 - **`--continue`** (`-c`): the first session to start is the latest one for this directory with a
   user message, after the start-up question; if there is none, a new one starts and the
-  conversation says so. The `ctrl-s` list hides sessions nothing was said in, except the open one.
+  conversation says so. A busy latest session also starts a new one with a notice. Nixxa never
+  silently picks an older session. Empty sessions stay hidden except for the open one.
 - **Late events:** each controller's `ChannelSink` belongs to a `Generation`; starting another
   session advances it, so a replaced session's last events (its interrupt notice) never land in
   the new conversation.
@@ -232,6 +234,7 @@ its fake (scripted brain, fake sandbox, in-memory store, fake knowledge).
 | `src/wiring.rs` | Composition root; holds the Stage 2 end-to-end test |
 | `src/place.rs` | The start-up question: the three choices, the second question, blocked choices |
 | `src/workplace.rs` | Builds the chosen place's sandbox and instructions (bubblewrap on Linux, `WindowsSandbox` on Windows, D-172); the workspace guard; finding the daemon |
+| `src/session_lock.rs` | One writer per stored session, including editor sessions and workers. In-memory history skips locks. |
 | `src/sessions.rs` | The session list (`ctrl-s`): rows, grouping, filtering, keys, and the timestamps replay and the audit show |
 | `src/network.rs` | The network settings (`ctrl+n`): modes, presets, hosts, recent requests, keys (D-065) |
 | `src/notify.rs` | Notifications (D-069): presence, the badge, the bell and desktop notifications, their safe text |

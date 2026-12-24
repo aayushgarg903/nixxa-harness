@@ -21,6 +21,7 @@ pub(crate) enum ListKey {
     Resume(SessionId),
     /// Enter on the session that is already open.
     AlreadyOpen,
+    Busy,
     /// Replay this stored session, read-only (Stage 14).
     Replay(SessionId),
     /// Export this stored session's audit (Stage 14).
@@ -35,6 +36,7 @@ pub(crate) struct Row<'a> {
     pub(crate) here: bool,
     /// The session open now.
     pub(crate) open: bool,
+    pub(crate) busy: bool,
     /// Where the typed text matched in the transcript.
     pub(crate) snippet: Option<&'a str>,
 }
@@ -44,6 +46,7 @@ pub(crate) struct Row<'a> {
 pub(crate) struct SessionList {
     here: PathBuf,
     current: Option<SessionId>,
+    pub(crate) busy: Vec<SessionId>,
     /// `None` while loading; `Err` when the store couldn't list.
     sessions: Option<Result<Vec<SessionInfo>, String>>,
     pub(crate) query: String,
@@ -58,6 +61,7 @@ impl SessionList {
         Self {
             here: here.to_path_buf(),
             current,
+            busy: Vec::new(),
             sessions: None,
             query: String::new(),
             hits: (String::new(), Vec::new()),
@@ -114,6 +118,7 @@ impl SessionList {
                     info,
                     here: info.workspace.root == self.here,
                     open: self.current.as_ref() == Some(&info.id),
+                    busy: self.current.as_ref() != Some(&info.id) && self.busy.contains(&info.id),
                     snippet,
                 })
             })
@@ -130,6 +135,7 @@ impl SessionList {
             KeyCode::Enter => {
                 return match self.rows().get(self.selected) {
                     Some(row) if row.open => ListKey::AlreadyOpen,
+                    Some(row) if row.busy => ListKey::Busy,
                     Some(row) => ListKey::Resume(row.info.id.clone()),
                     None => ListKey::Nothing,
                 };
@@ -266,6 +272,17 @@ mod tests {
             last = list.key(key(KeyCode::Char(c)));
         }
         last
+    }
+
+    #[test]
+    fn busy_rows_refuse_resume_but_the_current_tab_is_never_elsewhere() {
+        let mut list = listed();
+        list.busy = vec![SessionId::new("c"), SessionId::new("b")];
+        assert!(list.rows()[0].busy);
+        assert_eq!(list.key(key(KeyCode::Enter)), ListKey::Busy);
+        list.selected = 1;
+        assert!(!list.rows()[1].busy);
+        assert_eq!(list.key(key(KeyCode::Enter)), ListKey::AlreadyOpen);
     }
 
     #[test]

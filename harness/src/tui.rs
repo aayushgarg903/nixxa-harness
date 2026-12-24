@@ -11,8 +11,8 @@ use crossterm::event::{
 use futures::StreamExt;
 use nixxa_contracts::Credentials;
 use nixxa_contracts::{
-    AccountRef, ActionId, Brain, KnowledgeEntry, OpenTerminal, Sandbox, SessionId, SourceId, SourceStatus, Store,
-    TerminalEvent, TerminalSize, WorkspaceInfo,
+    AccountRef, ActionId, Brain, KnowledgeEntry, OpenTerminal, Sandbox, SourceId, SourceStatus, TerminalEvent,
+    TerminalSize, WorkspaceInfo,
 };
 use nixxa_contracts::{ApprovalMode, Knowledge};
 use nixxa_controller::Command;
@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 use crate::app::{ActivityState, App, Effect, Speaker};
 use crate::place::Place;
 use crate::ports::{UiEvent, UiLink};
+use crate::session_lock::{Sessions, Target};
 use crate::settings::Settings;
 use crate::setup::Setup;
 use crate::wiring::{self, Models, Services};
@@ -280,7 +281,7 @@ fn new_tab(
 /// What starting a session needs that doesn't change in the loop.
 struct Fixed<'a> {
     workspace: &'a WorkspaceInfo,
-    store: &'a Arc<dyn Store>,
+    access: &'a Sessions,
     link: &'a UiLink,
     config: &'a crate::config::Config,
 }
@@ -299,7 +300,7 @@ async fn settle(
     let Some(start) = choose_start(found, app).await else { return };
     match workplace {
         Some(place) => {
-            let resume = continue_target(continue_latest, &**fixed.store, fixed.workspace, app).await;
+            let resume = continue_target(continue_latest, fixed.access, fixed.workspace, app).await;
             if let Some(services) =
                 session_services(Some(found), fixed.workspace, fixed.config, app, &place.sandbox).await
             {
@@ -307,9 +308,8 @@ async fn settle(
                     start,
                     fixed.workspace.clone(),
                     place,
-                    fixed.store.clone(),
-                    fixed.link,
                     resume,
+                    fixed.link,
                     services,
                 ));
             }
@@ -453,11 +453,11 @@ fn start_session(
     (brain, account): (Arc<dyn Brain>, AccountRef),
     workspace: WorkspaceInfo,
     workplace: &Workplace,
-    store: Arc<dyn Store>,
+    target: Target,
     ui: &UiLink,
-    resume: Option<SessionId>,
     services: Services,
 ) -> Session {
+    let Target { store, resume } = target;
     let (commands, rx) = command_channel(services.mode);
     let personal = services.personal.clone();
     let sources = Arc::clone(&services.sources);
@@ -695,29 +695,24 @@ async fn learn_secrets(models: Option<&Models>, scrubber: &Scrubber, app: &mut A
 
 /// With `--continue`, the first session to start is the latest one for this directory. Asked
 /// once; says so when there is nothing to continue.
-async fn continue_target(
+pub(crate) async fn continue_target(
     pending: &mut bool,
-    store: &dyn Store,
+    access: &Sessions,
     workspace: &WorkspaceInfo,
     app: &mut App,
-) -> Option<SessionId> {
+) -> Target {
     if !std::mem::take(pending) {
-        return None;
+        return access.fresh();
     }
-    match wiring::latest_session(store, &workspace.root).await {
-        Ok(Some(id)) => {
+    match access.latest(&workspace.root).await {
+        Ok(Some(target)) => {
             tracing::info!("continuing the latest session for this directory");
-            Some(id)
+            return target;
         }
-        Ok(None) => {
-            app.note("There is no earlier session in this directory to continue: starting a new one.");
-            None
-        }
-        Err(err) => {
-            app.note(format!("Couldn't look for an earlier session ({err}): starting a new one."));
-            None
-        }
+        Ok(None) => app.note("There is no earlier session in this directory to continue: starting a new one."),
+        Err(err) => app.note(format!("Couldn't continue the latest session. {err} Starting a new one.")),
     }
+    access.fresh()
 }
 
 /// A sign-in problem, in words for the setup screen.
@@ -1051,7 +1046,9 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
         Err(why) => tabs.active_mut().app.note(format!("logging is off: {why}")),
     }
 
-    let (store, history_off) = wiring::store(settings.fake, paths::db_path()).await;
+    let database = paths::db_path().filter(|_| !settings.fake);
+    let (store, history_off) = wiring::store(settings.fake, database.clone()).await;
+    let access = Sessions::new(store.clone(), database.filter(|_| history_off.is_none()));
     if let Some(note) = history_off {
         tabs.active_mut().app.note(note);
     }
@@ -1291,7 +1288,12 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                             tab.app.setup = None;
                             tab.app.note(note.clone());
                             if let Some(found) = models.clone() {
-                                let fixed = Fixed { workspace: &tab.workspace, store: &store, link: &tab.link, config: &config };
+                                let fixed = Fixed {
+                                    workspace: &tab.workspace,
+                                    access: &access,
+                                    link: &tab.link,
+                                    config: &config,
+                                };
                                 settle(
                                     &found,
                                     &mut tab.app,
@@ -1424,7 +1426,7 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                                         Some(place) => {
                                             let resume = continue_target(
                                                 &mut tab.continue_latest,
-                                                &*store,
+                                                &access,
                                                 &tab.workspace,
                                                 &mut tab.app,
                                             )
@@ -1442,9 +1444,8 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                                                     (brain, account),
                                                     tab.workspace.clone(),
                                                     place,
-                                                    store.clone(),
-                                                    &tab.link,
                                                     resume,
+                                                    &tab.link,
                                                     services,
                                                 ));
                                             }
@@ -1540,7 +1541,7 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                     });
                     if let Some(found) = models.clone() {
                         let fixed =
-                            Fixed { workspace: &tab.workspace, store: &store, link: &tab.link, config: &config };
+                            Fixed { workspace: &tab.workspace, access: &access, link: &tab.link, config: &config };
                         settle(
                             &found,
                             &mut tab.app,
@@ -1774,7 +1775,7 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                             }
                             if let Some((brain, account)) = tab.waiting.take() {
                                 let resume =
-                                    continue_target(&mut tab.continue_latest, &*store, &tab.workspace, &mut tab.app)
+                                    continue_target(&mut tab.continue_latest, &access, &tab.workspace, &mut tab.app)
                                         .await;
                                 if let Some(services) = session_services(
                                     models.as_deref(),
@@ -1789,9 +1790,8 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                                         (brain, account),
                                         tab.workspace.clone(),
                                         &chosen,
-                                        store.clone(),
-                                        &tab.link,
                                         resume,
+                                        &tab.link,
                                         services,
                                     ));
                                 }
@@ -1920,9 +1920,19 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                 }
                 Effect::ListSessions => {
                     let (store, ui_tx) = (store.clone(), ui_tx.clone());
+                    let (access, current) = (access.clone(), tab.app.session.clone());
                     tokio::spawn(async move {
                         let result = store.list_sessions().await.map_err(|err| err.to_string());
-                        let _ = ui_tx.send(UiEvent::SessionsListed(result));
+                        let event = tokio::task::spawn_blocking(move || {
+                            let busy = match &result {
+                                Ok(rows) => access.busy(rows, current.as_ref()),
+                                Err(_) => Vec::new(),
+                            };
+                            UiEvent::SessionsListed(result, busy)
+                        })
+                        .await
+                        .unwrap_or_else(|err| UiEvent::SessionsListed(Err(err.to_string()), Vec::new()));
+                        let _ = ui_tx.send(event);
                     });
                 }
                 Effect::SearchSessions(query) => {
@@ -1983,6 +1993,14 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                         .or_else(|| tab.waiting.clone());
                     match (ready, &tab.workplace) {
                         (Some((brain, account)), Some(place)) => {
+                            // Recheck the lock before invalidating the current tab. The list may be stale.
+                            let resume = match access.resume(id) {
+                                Ok(target) => target,
+                                Err(why) => {
+                                    tab.app.note(why);
+                                    continue;
+                                }
+                            };
                             tracing::info!("resuming a stored session");
                             tab.link.generation.advance();
                             if let Some(old) = tab.session.take() {
@@ -2005,9 +2023,8 @@ pub(crate) async fn run_engine(settings: Settings, mut frontend: Frontend) -> io
                                     (brain, account),
                                     tab.workspace.clone(),
                                     place,
-                                    store.clone(),
+                                    resume,
                                     &tab.link,
-                                    Some(id),
                                     services,
                                 ));
                             }
@@ -2290,7 +2307,12 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
         UiEvent::ProfileSaved(result) => return app.profile_saved(result),
         UiEvent::AccountsChanged(result) => return app.accounts_changed(result),
         UiEvent::Switched(result) => return app.switched(result.map(|switch| switch.account)),
-        UiEvent::SessionsListed(result) => app.sessions_listed(result),
+        UiEvent::SessionsListed(result, busy) => {
+            if let Some(list) = app.sessions.as_mut() {
+                list.busy = busy;
+            }
+            app.sessions_listed(result);
+        }
         UiEvent::SessionsFound { query, result } => app.sessions_found(&query, result),
         UiEvent::Replayed(result) => app.replayed(result),
         UiEvent::Exported(result) => app.exported(result),
@@ -2314,7 +2336,7 @@ fn receive(app: &mut App, event: UiEvent) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use nixxa_brain::Replay;
-    use nixxa_contracts::{Credential, Credentials, Secret};
+    use nixxa_contracts::{Credential, Credentials, Secret, SessionId};
 
     use super::*;
 

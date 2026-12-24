@@ -1659,6 +1659,8 @@ fn draw_sessions(frame: &mut Frame, app: &App, theme: Theme, over: Rect) {
         ];
         if row.open {
             spans.push(Span::styled("(open) ", theme.ok()));
+        } else if row.busy {
+            spans.insert(1, Span::styled("(open in another Nixxa) ", theme.bad()));
         }
         let used: usize = spans.iter().map(Span::width).sum();
         spans.push(Span::styled(truncate(&safe::line(first), inner.saturating_sub(used)), style));

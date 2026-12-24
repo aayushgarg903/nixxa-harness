@@ -39,7 +39,8 @@ pub(super) struct Session {
 impl Session {
     pub async fn new(agent: &Agent, key: &str, root: PathBuf) -> Result<Self, String> {
         let workspace = wiring::workspace(&root);
-        let (store, note) = wiring::store(agent.fake.is_some(), crate::paths::db_path()).await;
+        let database = crate::paths::db_path().filter(|_| agent.fake.is_none());
+        let (store, note) = wiring::store(agent.fake.is_some(), database.clone()).await;
         if let Some(why) = note {
             return Err(why);
         }
@@ -104,6 +105,7 @@ impl Session {
         let locks = Arc::new(AtomicU64::new(0));
         let ports =
             Arc::new(Ports { key: key.into(), tx: agent.notices.clone(), auto: auto.clone(), locks: locks.clone() });
+        let store = crate::session_lock::Sessions::new(store, database).fresh().store;
         let mut controller = Controller::new(brain, place.sandbox, store, knowledge, ports.clone(), ports, config);
         controller.start_session().await.map_err(|e| e.to_string())?;
         let (commands, rx) = mpsc::channel(32);

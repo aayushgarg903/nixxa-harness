@@ -34,6 +34,7 @@ mod providers;
 mod replay;
 mod safe;
 mod serve;
+mod session_lock;
 mod sessions;
 mod settings;
 mod setup;
