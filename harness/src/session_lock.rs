@@ -188,6 +188,41 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn writer_conforms_to_the_store_contract() {
+        let dir = Scratch::new();
+        nixxa_contracts::conformance::store::run(|| Writer {
+            inner: Arc::new(MemoryStore::default()),
+            directory: dir.0.join("locks"),
+            held: Mutex::new(Vec::new()),
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_unusable_lock_directory_refuses_writes_without_reporting_contention() {
+        let dir = Scratch::new();
+        let path = dir.0.join("locks");
+        fs::write(&path, b"occupied").unwrap();
+        let store = Arc::new(MemoryStore::default());
+        let sessions = Sessions::new(store.clone(), Some(dir.0.join("history.db")));
+        let new = NewSession {
+            workspace: WorkspaceInfo { name: "project".into(), root: dir.0.clone() },
+            account: AccountRef::new("scripted", "default"),
+            started_at: Timestamp(1),
+        };
+
+        let result = sessions.fresh().store.create_session(new).await;
+        assert!(matches!(result, Err(StoreError::Backend(why)) if why != BUSY));
+        let rows = store.list_sessions().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0].id.clone();
+        assert!(matches!(sessions.resume(id.clone()), Err(why) if why != BUSY));
+        assert!(store.load_session(&id).await.unwrap().messages.is_empty());
+        assert!(sessions.latest(&dir.0).await.unwrap().is_none());
+        assert_eq!(fs::read(path).unwrap(), b"occupied");
+    }
+
     #[test]
     fn independent_handles_conflict_until_drop_and_do_not_unlink() {
         let dir = Scratch::new();
