@@ -304,14 +304,7 @@ async fn settle(
             if let Some(services) =
                 session_services(Some(found), fixed.workspace, fixed.config, app, &place.sandbox).await
             {
-                *session = Some(start_session(
-                    start,
-                    fixed.workspace.clone(),
-                    place,
-                    resume,
-                    fixed.link,
-                    services,
-                ));
+                *session = Some(start_session(start, fixed.workspace.clone(), place, resume, fixed.link, services));
             }
         }
         None => *waiting = Some(start),

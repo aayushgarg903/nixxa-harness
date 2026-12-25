@@ -70,11 +70,7 @@ impl Sessions {
 
 fn acquire(dir: &Path, id: &SessionId) -> Result<File, String> {
     fs::create_dir_all(dir).and_then(|()| try_lock(dir, id, true)).map_err(|err| {
-        if err.kind() == io::ErrorKind::WouldBlock {
-            BUSY.into()
-        } else {
-            format!("Couldn't lock the session: {err}.")
-        }
+        if err.kind() == io::ErrorKind::WouldBlock { BUSY.into() } else { format!("Couldn't lock the session: {err}.") }
     })
 }
 
